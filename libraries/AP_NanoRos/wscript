@@ -18,6 +18,14 @@ def configure(cfg):
     if not lib:
         return
     cfg.start_msg('nano-ros image')
+    # The image is a host (Linux) staticlib: it runs on SITL and Linux boards
+    # only. Refuse anything else rather than fail later at link time.
+    board_class = cfg.env.BOARD_CLASS
+    if board_class not in ('SITL', 'LINUX'):
+        cfg.end_msg('unsupported board', color='RED')
+        cfg.fatal('--enable-nanoros: board %s (class %s) is not supported; '
+                  'AP_NanoRos links a host staticlib and works only on SITL or '
+                  'Linux boards' % (cfg.env.BOARD, board_class or 'unknown'))
     lib = os.path.abspath(os.path.expanduser(lib))
     if not os.path.isfile(lib):
         cfg.end_msg('missing', color='RED')
