@@ -16,9 +16,9 @@
   AP_NanoRos: run a nano-ros image inside the autopilot.
 
   The image (vehicle bridge + onboard mission) is a start/stop staticlib:
-  init() starts it once, and nano-ros then runs its own threads. A thread at
-  IO priority exchanges vehicle state and commands with the image's bridge
-  through a small lock-free C ABI at 20 Hz; the main loop never waits on it.
+  init() starts it once, and nano-ros then runs its own threads. Two threads
+  at IO priority exchange vehicle state and commands with the image's bridge
+  through a small lock-free C ABI at 20 Hz; the main loop never waits on them.
  */
 #pragma once
 
@@ -41,8 +41,9 @@ public:
     static void shutdown();
 
 private:
-    // IO-priority thread: state out, commands in, at 20 Hz
-    void thread_main();
+    // IO-priority threads: state out at 20 Hz; commands in (may wait)
+    void state_thread();
+    void cmd_thread();
     void push_state();
     void apply_commands();
 

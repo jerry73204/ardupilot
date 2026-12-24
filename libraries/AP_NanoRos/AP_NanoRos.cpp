@@ -17,9 +17,17 @@
 
   Threading. nros_app_start() runs once, from init() on the main thread;
   nano-ros then runs the image on threads it spawns and is never spun from
-  here. The exchange (state out, commands in, 20 Hz) runs on a thread of its
-  own at IO priority (hal.scheduler->thread_create, PRIORITY_IO), the way
-  AP_Scripting runs Lua and AP_DDS runs its client. Not an IO process: on SITL
+  here. The exchange runs on two threads of its own at IO priority
+  (hal.scheduler->thread_create, PRIORITY_IO), the way AP_Scripting runs Lua
+  and AP_DDS runs its client: one pushes state at 20 Hz, the other applies
+  commands. They are separate because a command can wait: arm() reaches
+  AP_Logger_File::PrepForArming, which polls up to 1 s for the log to open.
+  On one shared thread no state would be pushed meanwhile, the pushed t_ms
+  would stall past the bridge's 500 ms stale cutoff, and the mission would
+  yield at arm. Pushing a state just before the command would not help, as
+  the wait comes after it. With two threads, a waiting command only delays
+  the next command; the state thread never runs vehicle commands, and holds
+  its locks only for reads. Not an IO process: on SITL
   IO processes run on the main thread while simulated time is stopped
   (HAL_SITL Scheduler::stop_clock -> _run_io_procs, and SITL_State::wait_clock
   only steps time from the main thread), so arming from one (which waits, see
@@ -42,11 +50,15 @@
   - AP_Notify::flags (pre_arm_check, failsafe_*): plain bools the main loop
     writes; read only, a stale read is harmless at 20 Hz.
 
-  Blocking. The main loop never waits on this thread: it only shares the
-  semaphores above, held here for single calls as Lua holds them. This thread
-  may wait for them (as Lua's does); the bridge calls (nros_bridge_*) are
-  lock-free and try-only by contract. If this thread stalls, the bridge stops
-  publishing after 500 ms of unchanged t_ms and the mission yields.
+  Blocking. The main loop never waits on these threads: it only shares the
+  semaphores above, held here for single calls as Lua holds them. The threads
+  may wait for them as Lua's does, which costs at most one main-loop cycle
+  (the main loop gives the scheduler semaphore every cycle, in its sample
+  wait). Only the command thread makes calls that can wait longer (arming),
+  and the state path never runs behind one. The bridge calls (nros_bridge_*)
+  are lock-free and try-only by contract. If the state thread ever stalls,
+  the bridge stops publishing after 500 ms of unchanged t_ms and the mission
+  yields.
  */
 
 #include "AP_NanoRos.h"
@@ -128,8 +140,10 @@ void AP_NanoRos::init()
     // stop the image (join its threads, close its session) on a clean exit
     atexit(&AP_NanoRos::shutdown);
 #endif
-    if (!hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&AP_NanoRos::thread_main, void),
-                                      "nanoros", 8192, AP_HAL::Scheduler::PRIORITY_IO, 0)) {
+    if (!hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&AP_NanoRos::state_thread, void),
+                                      "nanoros", 8192, AP_HAL::Scheduler::PRIORITY_IO, 0) ||
+        !hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&AP_NanoRos::cmd_thread, void),
+                                      "nanoros_cmd", 8192, AP_HAL::Scheduler::PRIORITY_IO, 0)) {
         log_line("AP_NanoRos: thread_create failed");
         return;
     }
@@ -141,18 +155,26 @@ void AP_NanoRos::shutdown()
     nros_app_stop();
 }
 
-void AP_NanoRos::thread_main()
+// state out, at 20 Hz, whatever the command thread is doing
+void AP_NanoRos::state_thread()
 {
     while (true) {
         hal.scheduler->delay(UPDATE_PERIOD_MS);
-        // state first, read under the locks Lua's bindings take for these
-        // calls (scheduler for AP_Vehicle, AHRS for AP_AHRS, in the main
-        // loop's order); then commands, each under its own binding's lock
-        {
-            WITH_SEMAPHORE(AP::scheduler().get_semaphore());
-            WITH_SEMAPHORE(AP::ahrs().get_semaphore());
-            push_state();
-        }
+        // read under the locks Lua's bindings take for these calls
+        // (scheduler for AP_Vehicle, AHRS for AP_AHRS, in the main loop's
+        // order), held only for the reads
+        WITH_SEMAPHORE(AP::scheduler().get_semaphore());
+        WITH_SEMAPHORE(AP::ahrs().get_semaphore());
+        push_state();
+    }
+}
+
+// commands in: may wait inside a vehicle call (arming), which stalls only
+// this thread
+void AP_NanoRos::cmd_thread()
+{
+    while (true) {
+        hal.scheduler->delay(UPDATE_PERIOD_MS);
         apply_commands();
     }
 }
