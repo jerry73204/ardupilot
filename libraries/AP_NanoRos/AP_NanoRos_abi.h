@@ -11,8 +11,8 @@
     relative to the EKF origin.
 
   Declared here so the library builds without the image's source tree; the
-  layout is pinned by the static_asserts below, which mirror the bridge
-  header's. Keep them in step.
+  constant values and the layout are pinned by the static_asserts below,
+  which mirror the bridge header's. Keep them in step.
  */
 
 #include <stddef.h>
@@ -38,6 +38,21 @@ void nros_app_stop(void);
 #define NROS_CMD_TAKEOFF 4u // value = altitude, m
 #define NROS_CMD_GOTO    5u // target_enu_m
 #define NROS_CMD_LAND    6u
+
+// The values are the ABI: pin them to the bridge header's (and so to
+// drone_interfaces/VehicleStatus MODE_*, which the bridge's Rust test pins).
+static_assert(NROS_MODE_UNKNOWN == 0u, "NROS_MODE_UNKNOWN");
+static_assert(NROS_MODE_GUIDED == 1u, "NROS_MODE_GUIDED");
+static_assert(NROS_MODE_LAND == 2u, "NROS_MODE_LAND");
+static_assert(NROS_MODE_RTL == 3u, "NROS_MODE_RTL");
+static_assert(NROS_MODE_OTHER == 255u, "NROS_MODE_OTHER");
+static_assert(NROS_CMD_NONE == 0u, "NROS_CMD_NONE");
+static_assert(NROS_CMD_MODE == 1u, "NROS_CMD_MODE");
+static_assert(NROS_CMD_ARM == 2u, "NROS_CMD_ARM");
+static_assert(NROS_CMD_DISARM == 3u, "NROS_CMD_DISARM");
+static_assert(NROS_CMD_TAKEOFF == 4u, "NROS_CMD_TAKEOFF");
+static_assert(NROS_CMD_GOTO == 5u, "NROS_CMD_GOTO");
+static_assert(NROS_CMD_LAND == 6u, "NROS_CMD_LAND");
 
 struct NrosVehicleState {
     uint64_t t_ms;
