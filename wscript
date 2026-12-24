@@ -281,6 +281,10 @@ submodules at specific revisions.
                  default=False,
                  help="Enables and sets up ONVIF camera control")
 
+    g.add_option('--enable-nanoros', action='store', type='string',
+                 default=None, metavar='STATICLIB',
+                 help="Link this nano-ros start/stop image staticlib and enable AP_NanoRos (Copter)")
+
     g.add_option('--scripting-docs', action='store_true',
                  default=False,
                  help="enable generation of scripting documentation")
@@ -615,6 +619,7 @@ def configure(cfg):
 
     cfg.recurse('libraries/AP_Networking')
     cfg.recurse('libraries/AP_DDS')
+    cfg.recurse('libraries/AP_NanoRos')
 
     cfg.start_msg('Scripting runtime checks')
     if cfg.options.scripting_checks:
