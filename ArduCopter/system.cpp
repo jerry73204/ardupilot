@@ -187,6 +187,11 @@ void Copter::init_ardupilot()
     pos_variance_filt.set_cutoff_frequency(g2.fs_ekf_filt_hz);
     vel_variance_filt.set_cutoff_frequency(g2.fs_ekf_filt_hz);
 
+#if AP_NANOROS_ENABLED
+    // start the onboard nano-ros image once AHRS and modes are up
+    nanoros.init();
+#endif
+
     // flag that initialisation has completed
     ap.initialised = true;
 }

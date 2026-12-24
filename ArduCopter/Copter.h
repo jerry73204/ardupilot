@@ -145,6 +145,7 @@
 #if AP_SCRIPTING_LUA_ENABLED
 #include <AP_Scripting/AP_Scripting.h>
 #endif
+#include <AP_NanoRos/AP_NanoRos.h>
 
 #if AC_CUSTOMCONTROL_MULTI_ENABLED
 #include <AC_CustomControl/AC_CustomControl.h>                  // Custom control library
@@ -560,6 +561,11 @@ private:
 #if AP_ADSB_AVOIDANCE_ENABLED
     // avoidance of adsb enabled vehicles (normally manned vehicles)
     AP_Avoidance_Copter avoidance_adsb{adsb};
+#endif
+
+#if AP_NANOROS_ENABLED
+    // onboard nano-ros image (vehicle bridge + mission)
+    AP_NanoRos nanoros;
 #endif
 
     // last valid RC input time
