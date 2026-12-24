@@ -277,7 +277,11 @@ void AP_NanoRos::apply_commands()
                 WITH_SEMAPHORE(AP::ahrs().get_semaphore());
                 have_origin = AP::ahrs().get_origin(loc);
             }
-            if (have_origin) {
+            // never hand the vehicle a NaN/inf target
+            const bool finite = isfinite(cmd.target_enu_m[0]) &&
+                                isfinite(cmd.target_enu_m[1]) &&
+                                isfinite(cmd.target_enu_m[2]);
+            if (have_origin && finite) {
                 loc.offset(cmd.target_enu_m[1], cmd.target_enu_m[0]);
                 loc.set_alt_m(cmd.target_enu_m[2], Location::AltFrame::ABOVE_ORIGIN);
                 WITH_SEMAPHORE(AP::scheduler().get_semaphore());
