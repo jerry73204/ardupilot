@@ -15,8 +15,8 @@ Persistent media defaults to renode/<board>/ at the repository root. Use
 --state-dir to select an exact alternative directory.
 
 Renode is found from --renode, $RENODE, or PATH, in that order. The
-performance patches in patches/ matter (roughly 4x): point --renode at
-a build of renode v1.16.1 with them applied (see the README).
+performance patches in patches/ matter (roughly 4x). Renode 1.17.x is
+required: run.py exits on any other version (see the README).
 '''
 
 import argparse
@@ -25,6 +25,7 @@ import binascii
 import errno
 import json
 import os
+import re
 import secrets
 import select
 import shutil
@@ -631,6 +632,8 @@ def find_renode(explicit, here):
              "  ln -s /path/to/renode %s" % local)
 
 
+REQUIRED_RENODE = (1, 17)
+
 # Stands in for the MCU SVD when --offline finds none cached. ApplySVD needs
 # a file; this one names no peripherals, so nothing is tagged.
 NO_SVD = '''<?xml version="1.0" encoding="utf-8"?>
@@ -642,6 +645,30 @@ NO_SVD = '''<?xml version="1.0" encoding="utf-8"?>
   <peripherals/>
 </device>
 '''
+
+
+def renode_version(renode_path):
+    '''Return (major, minor, patch) parsed from `renode --version`.'''
+    try:
+        result = subprocess.run(
+            [renode_path, '--version'], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        sys.exit('cannot run %s --version: %s' % (renode_path, error))
+    match = re.search(r'Renode v(\d+)\.(\d+)\.(\d+)', result.stdout)
+    if match is None:
+        sys.exit('cannot read the Renode version from %s --version' %
+                 renode_path)
+    return tuple(int(part) for part in match.groups())
+
+
+def check_renode_version(found, expected=REQUIRED_RENODE, path=None):
+    '''Exit unless found has the expected major.minor version.'''
+    if tuple(found[:2]) != tuple(expected):
+        sys.exit('Renode %s.x required, found %s%s' % (
+            '.'.join(map(str, expected)), '.'.join(map(str, found)),
+            ' (%s)' % path if path else ''))
 
 
 def resolve_mcu_svd(data_files, offline, mcu_type, outdir):
@@ -1060,6 +1087,8 @@ def main():
         return 0 if args.list else 1
     if args.board not in boards:
         sys.exit("unknown board '%s' (have: %s)" % (args.board, ', '.join(boards)))
+    renode = find_renode(args.renode, root / 'Tools' / 'renode')
+    check_renode_version(renode_version(renode), path=renode)
 
     if args.vehicle is None:
         args.vehicle = ('AP_Periph' if gen_board.is_periph_board(root, args.board)
@@ -1269,8 +1298,6 @@ def main():
     if persistent_regions:
         persistence_repl = make_persistence_repl(
             outdir / 'generated' / 'persistent.repl', persistent_regions)
-
-    renode = find_renode(args.renode, root / 'Tools' / 'renode')
 
     runtime_elf = (
         firmware if image_format == 'elf' else

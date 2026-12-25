@@ -788,9 +788,17 @@ STM32 models emit tagged-register warnings on most SPI and DMA accesses, which
 costs roughly a tenth of the emulation throughput. Pass `--peripheral-warnings`
 to `run.py` to keep those warnings when bringing up a new peripheral model.
 
-Basic emulation works against stock Renode 1.16.1. The recommended packages
-downloaded by `tests/fetch_renode.sh` include the performance patch stack
-(worth roughly 4x) and USB/IP support used for firmware re-enumeration.
+Basic emulation works against stock Renode 1.17.x. The packages downloaded
+by `tests/fetch_renode.sh` carry the performance patch stack (worth roughly
+4x) and USB/IP support used for firmware re-enumeration, but are built on
+Renode 1.16.1, so `run.py` refuses them until they are rebuilt on 1.17.
+
+This fork requires Renode 1.17.x: `run.py` reads `renode --version` and exits
+with `Renode 1.17.x required, found X.Y.Z (<path>)` otherwise. Only the H7
+platform is ported to 1.17 (`STM32_RNG`, DMAMUX input request channels, a
+RETTOBASE hook that also clears the bit while exceptions are nested, and the
+OTG register stub). USB emulation (`--usb`, `--dfu`) is unsupported on 1.17
+until the `AP_STM32_OTG` model is ported to its USB API.
 
 For AP_Periph targets, `run.py` selects the AP_Periph ELF, opens each CAN
 multicast bus, and attaches supported hwdef-selected sensors automatically.
