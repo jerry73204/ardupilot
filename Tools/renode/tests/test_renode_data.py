@@ -146,3 +146,14 @@ def test_bad_download_is_not_cached(tmp_path, monkeypatch):
 
     assert not (tmp_path / 'SVD' / 'test.svd.gz').exists()
     assert not [path for path in tmp_path.rglob('*') if path.is_file()]
+
+
+def test_offline_never_downloads(tmp_path, monkeypatch):
+    def no_download(*_args, **_kwargs):
+        raise AssertionError('offline mode must not download')
+
+    monkeypatch.setattr(renode_data.urllib.request, 'urlopen', no_download)
+
+    assert renode_data.ensure_mcu_data(
+        'STM32H743xx', tmp_path, offline=True) == {}
+    assert not (tmp_path / 'SVD').exists()

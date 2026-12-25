@@ -631,6 +631,35 @@ def find_renode(explicit, here):
              "  ln -s /path/to/renode %s" % local)
 
 
+# Stands in for the MCU SVD when --offline finds none cached. ApplySVD needs
+# a file; this one names no peripherals, so nothing is tagged.
+NO_SVD = '''<?xml version="1.0" encoding="utf-8"?>
+<device schemaVersion="1.1">
+  <name>NO_SVD</name>
+  <description>no MCU SVD available offline</description>
+  <width>32</width>
+  <size>32</size>
+  <peripherals/>
+</device>
+'''
+
+
+def resolve_mcu_svd(data_files, offline, mcu_type, outdir):
+    '''Return the SVD for $mcu_svd, or None if there is none to apply.
+
+    Offline, an MCU whose SVD is not cached gets an empty SVD written to
+    outdir, with a one-line notice, so the scripts' ApplySVD tags nothing.
+    '''
+    svd = data_files.get('svd')
+    if (svd is None and offline and
+            'svd' in renode_data.MCU_DATA_FILES.get(mcu_type, {})):
+        print('notice: offline and no cached %s SVD; running without it' %
+              mcu_type, file=sys.stderr)
+        svd = Path(outdir) / 'no-svd.svd'
+        svd.write_text(NO_SVD)
+    return svd
+
+
 def process_tree(root_pid):
     '''Return live process IDs rooted at root_pid from Linux procfs.'''
     pending = [root_pid]
@@ -827,6 +856,11 @@ def main():
                         help='keep an H7 bootloader running until an upload or '
                              'reboot command')
     parser.add_argument('--renode', help='renode executable to use')
+    parser.add_argument('--offline', action='store_true',
+                        default=os.environ.get('AP_RENODE_OFFLINE') == '1',
+                        help='never download Renode model data; run without '
+                             'an SVD that is not cached (also '
+                             'AP_RENODE_OFFLINE=1)')
     parser.add_argument('--data-cache',
                         help='downloaded model data cache '
                              '(default: ~/.cache/ardupilot/renode/data)')
@@ -1087,9 +1121,11 @@ def main():
     data_cache = renode_data.cache_path(args.data_cache)
     try:
         data_files = renode_data.ensure_mcu_data(
-            generated['mcu_type'], data_cache)
+            generated['mcu_type'], data_cache, offline=args.offline)
     except (OSError, RuntimeError, ValueError) as error:
         sys.exit('failed to obtain Renode model data: %s' % error)
+    mcu_svd = resolve_mcu_svd(data_files, args.offline, generated['mcu_type'],
+                              outdir / 'generated')
     mcu_id = make_mcu_id(state_dir / 'mcu_id.txt')
     mcu_id_bin = outdir / 'current-mcu-id.bin'
     mcu_id_bin.write_bytes(mcu_id)
@@ -1255,8 +1291,8 @@ def main():
     commands.insert(1, '$elf=@%s' % runtime_elf)
     if data_files:
         commands.append('$renode_data=@%s' % data_cache.resolve())
-    if 'svd' in data_files:
-        commands.append('$mcu_svd=@%s' % data_files['svd'].resolve())
+    if mcu_svd is not None:
+        commands.append('$mcu_svd=@%s' % mcu_svd.resolve())
     commands += pre_vars + [
                 'include @%s' % generated['resc']] + initial_loads
     if args.hold_bootloader:
