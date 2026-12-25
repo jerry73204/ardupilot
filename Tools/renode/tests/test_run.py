@@ -364,6 +364,25 @@ def test_startup_script_runs_all_commands(tmp_path):
     assert 'reached' in result.stdout
 
 
+def test_check_renode_version_rejects_1_16():
+    with pytest.raises(SystemExit) as error:
+        renode_run.check_renode_version((1, 16, 1))
+    assert '1.17.x required, found 1.16.1' in str(error.value)
+
+
+def test_check_renode_version_accepts_1_17_patch():
+    renode_run.check_renode_version((1, 17, 3))
+
+
+def test_renode_version_parses_version_output(tmp_path):
+    renode = tmp_path / 'renode'
+    renode.write_text('#!/bin/sh\n'
+                      'echo "Renode v1.17.0"\n'
+                      'echo "  build: 1.17.0+20260907gitf1dd1b4af"\n')
+    renode.chmod(0o755)
+    assert renode_run.renode_version(str(renode)) == (1, 17, 0)
+
+
 def test_usb_is_rejected_on_renode_1_17(monkeypatch, capsys):
     monkeypatch.setattr(sys, 'argv', ['run.py', 'SDMODELH7V1', '--usb'])
     with pytest.raises(SystemExit):
@@ -399,3 +418,31 @@ def test_resolve_mcu_svd_online_is_unchanged(tmp_path, capsys):
         {}, True, 'UNKNOWN_MCU', tmp_path) is None
     assert not (tmp_path / 'no-svd.svd').exists()
     assert capsys.readouterr().err == ''
+
+
+def test_main_rejects_wrong_renode_before_launch(tmp_path, monkeypatch):
+    renode = tmp_path / 'renode'
+    renode.write_text('#!/bin/sh\necho "Renode v1.16.1"\n')
+    renode.chmod(0o755)
+    real_popen = subprocess.Popen
+    launched = []
+
+    def popen(command, *args, **kwargs):
+        # only the version query may run
+        if list(command) == [str(renode), '--version']:
+            return real_popen(command, *args, **kwargs)
+        launched.append(command)
+        raise AssertionError('launched %r' % (command,))
+
+    def generate(*_args, **_kwargs):
+        raise AssertionError('board generated before the version check')
+
+    monkeypatch.setattr(renode_run.subprocess, 'Popen', popen)
+    monkeypatch.setattr(renode_run.gen_board, 'generate', generate)
+    monkeypatch.setattr(sys, 'argv', [
+        'run.py', 'SDMODELH7V1', '--renode', str(renode),
+        '--state-dir', str(tmp_path / 'state')])
+    with pytest.raises(SystemExit) as error:
+        renode_run.main()
+    assert '1.17.x required, found 1.16.1 (%s)' % renode in str(error.value)
+    assert launched == []
