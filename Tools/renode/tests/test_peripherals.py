@@ -368,3 +368,147 @@ def test_uart4_rx_dma_delivers_bytes(tmp_path, renode):
         values = _monitor_value(output, 'UART4-BUF%d' % index)
         got = [int(value, 16) for value in re.findall(r'0x[0-9A-Fa-f]+', values)]
         assert got[:len(data)] == list(data), output
+
+
+# SDMODELH7V1/KakuteH7v2 default SERVO9_FUNCTION 120: a NeoPixel string on
+# output 9 = PD12 TIM4_CH1. TIM4_UP is DMA2 stream 0 in the hwdef, request
+# STM32_DMAMUX1_TIM4_UP = 32 through DMAMUX1 channel 8 + 0.
+TIM4 = 0x40000800
+TIM4_UP_REQUEST = 32
+DMA2_STREAM0 = 0x40020400 + 0x10
+DMAMUX1_CHANNEL8 = 0x40020800 + 4 * 8
+WS2812_BUFFER = 0x38002000
+# RCOutput::setup_group_DMA for 800 kHz on a 240 MHz timer clock:
+# prescaler 37, NEOP_BIT_WIDTH_TICKS 8 so ARR 7, BIT_0 2 and BIT_1 6 ticks
+WS2812_PSC = 37
+WS2812_ARR = 7
+WS2812_BIT0 = 2
+WS2812_BIT1 = 6
+# send_pulses_DMAR: DIR_M2P | MINC | PSIZE/MSIZE word | PL(3) | TEIE | TCIE
+WS2812_STREAM_MODE = (1 << 6) | (1 << 10) | (2 << 11) | (2 << 13) | (3 << 16) | (1 << 2) | (1 << 4)
+WS2812_COLOURS = ((0x11, 0x22, 0x33), (0xAA, 0xBB, 0xCC))
+
+
+def _ws2812_buffer(colours, channel=0):
+    '''RCOutput::fill_DMA_buffer_serial_led: 4 interleaved channels, one
+    pad bit, 24 GRB bits per LED with the most significant first, 8 pad bits.'''
+    bits = [None]
+    for red, green, blue in colours:
+        value = (green << 16) | (red << 8) | blue
+        bits += [(value >> (23 - bit)) & 1 for bit in range(24)]
+    bits += [None] * 8
+    words = []
+    for bit in bits:
+        group = [0, 0, 0, 0]
+        if bit is not None:
+            group[channel] = WS2812_BIT1 if bit else WS2812_BIT0
+        words += group
+    return words
+
+
+def _ws2812_script(board_repl, words, psc=WS2812_PSC, arr=WS2812_ARR):
+    includes = (HERE / 'scripts/ardupilot_h743.resc').read_text().split('mach create')[0]
+    lines = [
+        '$repo=@%s' % ROOT,
+        'include $repo/Tools/renode/peripherals/common/AP_SigrokInterface.cs',
+        'include $repo/Tools/renode/peripherals/common/AP_GPIOStimulus.cs',
+        includes,
+        'mach create',
+        'machine LoadPlatformDescription @%s' % board_repl,
+        # the 240 MHz APB1 timer clock AP_STM32H7_RCC derives from the
+        # firmware's PLL setup (64 MHz HSI out of reset)
+        'sysbus.timer4 Frequency 240000000',
+        # pwmStart: PSC, ARR, CH1 PWM mode 1 with preload, CC1E, DIER UDE,
+        # CR1 ARPE | URS | CEN
+        'sysbus WriteDoubleWord 0x%08X %d' % (TIM4 + 0x28, psc),
+        'sysbus WriteDoubleWord 0x%08X %d' % (TIM4 + 0x2C, arr),
+        'sysbus WriteDoubleWord 0x%08X 0x68' % (TIM4 + 0x18),
+        'sysbus WriteDoubleWord 0x%08X 0x1' % (TIM4 + 0x20),
+        'sysbus WriteDoubleWord 0x%08X 0x100' % (TIM4 + 0x0C),
+        'sysbus WriteDoubleWord 0x%08X 0x85' % (TIM4 + 0x00),
+        'echo "WS2812-TIMER"',
+        'sysbus.timer4 Enabled',
+    ]
+    if words:
+        lines += ['sysbus WriteDoubleWord 0x%08X %d' % (WS2812_BUFFER + 4 * index, word)
+                  for index, word in enumerate(words)]
+        lines += [
+            # dmaSetRequestSource, PAR = &TIMx->DMAR, M0AR, NDTR, mode,
+            # DCR = DBA(CCR1) | DBL(3), enable
+            'sysbus WriteDoubleWord 0x%08X %d' % (DMAMUX1_CHANNEL8, TIM4_UP_REQUEST),
+            'sysbus WriteDoubleWord 0x%08X 0x%08X' % (DMA2_STREAM0 + 0x08, TIM4 + 0x4C),
+            'sysbus WriteDoubleWord 0x%08X 0x%08X' % (DMA2_STREAM0 + 0x0C, WS2812_BUFFER),
+            'sysbus WriteDoubleWord 0x%08X %d' % (DMA2_STREAM0 + 0x04, len(words)),
+            'sysbus WriteDoubleWord 0x%08X 0x%08X' % (DMA2_STREAM0, WS2812_STREAM_MODE),
+            'sysbus WriteDoubleWord 0x%08X 0x%08X' % (TIM4 + 0x48, 13 | (3 << 8)),
+            'sysbus WriteDoubleWord 0x%08X 0x%08X' % (DMA2_STREAM0, WS2812_STREAM_MODE | 1),
+            'echo "WS2812-LISR"', 'sysbus ReadDoubleWord 0x40020400',
+            'echo "WS2812-NDTR"', 'sysbus ReadDoubleWord 0x%08X' % (DMA2_STREAM0 + 0x04),
+            'echo "WS2812-CR"', 'sysbus ReadDoubleWord 0x%08X' % DMA2_STREAM0,
+            'echo "WS2812-FRAMES"', 'sysbus.ws2812 Frames',
+            'echo "WS2812-COLOURS"', 'sysbus.ws2812 Colours',
+        ]
+    return '\n'.join(lines) + '\n'
+
+
+def _ws2812_platform(tmp_path):
+    generated = gen_board.generate(
+        ROOT, 'SDMODELH7V1', tmp_path / 'generated', state_dir=tmp_path / 'state')
+    repl = generated['repl'].read_text()
+    match = re.search(r'^ws2812: Miscellaneous\.AP_WS2812 @ sysbus 0x[0-9A-F]+\n'
+                      r'((?:    .*\n)+)', repl, re.M)
+    assert match is not None, repl
+    assert match.group(1).splitlines() == [
+        '    timer: timer4', '    timerAddress: 0x40000800',
+        '    dma: dma2', '    stream: 0', '    channel: 1', '    output: 9'], repl
+    return generated['repl']
+
+
+def _monitor_line(output, marker):
+    return output.split(marker + '\n', 1)[1].splitlines()[0].strip()
+
+
+def test_ws2812_decodes_frame(tmp_path, renode):
+    """A TIM4 DMAR burst for two LEDs decodes to their RGB colours.
+
+    The buffer is laid out as RCOutput::fill_DMA_buffer_serial_led does,
+    on the timer channel of servo output 9 with the other three channels
+    of the group idle.
+    """
+    output = renode(_ws2812_script(_ws2812_platform(tmp_path),
+                                   _ws2812_buffer(WS2812_COLOURS)))
+    assert _monitor_line(output, 'WS2812-COLOURS') == \
+        '[(17, 34, 51), (170, 187, 204)]', output
+
+
+def test_ws2812_completes_dma(tmp_path, renode):
+    """One burst leaves the stream as hardware does at the end of a send.
+
+    TCIF0 is set (the TCIE interrupt that RCOutput::dma_up_irq_callback
+    waits for), NDTR is 0, EN is clear, and the model saw one frame.
+    """
+    words = _ws2812_buffer(WS2812_COLOURS)
+    output = renode(_ws2812_script(_ws2812_platform(tmp_path), words))
+    lisr = int(_monitor_value(output, 'WS2812-LISR'), 16)
+    # LISR bit 5: TCIF0, DMA2 stream 0 transfer complete
+    assert lisr & (1 << 5), output
+    assert int(_monitor_value(output, 'WS2812-NDTR'), 16) == 0, output
+    assert int(_monitor_value(output, 'WS2812-CR'), 16) & 1 == 0, output
+    assert int(_monitor_value(output, 'WS2812-FRAMES'), 16) == 1, output
+
+
+@pytest.mark.parametrize(('psc', 'arr', 'stopped'), [
+    # 800 kHz WS2812 bit clock: nothing observes the bit timing
+    (WS2812_PSC, WS2812_ARR, True),
+    # the same output back on 50 Hz servo PWM keeps a running timer
+    (239, 19999, False),
+])
+def test_ws2812_stops_bit_clock(tmp_path, renode, psc, arr, stopped):
+    """The 800 kHz LED bit clock is not emulated tick by tick.
+
+    TIM4 overflowing at the WS2812 bit rate costs Renode ~13x of real
+    time; the DMA burst is moved whole on enable, so the model holds the
+    counter while the timer is set up for serial LED output.
+    """
+    output = renode(_ws2812_script(_ws2812_platform(tmp_path), None, psc, arr))
+    assert _monitor_line(output, 'WS2812-TIMER') == str(not stopped), output
