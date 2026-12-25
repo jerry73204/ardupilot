@@ -1313,6 +1313,24 @@ def _sensor_devices(config, family, defines, fram_path, warnings,
                     'fram', 'Miscellaneous.AP_RAMTRON', bus, cs,
                     ['    fileName: %s' % json.dumps(str(fram_path))]))
 
+    # DATAFLASH littlefs:w25nxx or block:w25nxx: a W25N01GV on SPIDEV dataflash
+    if any(dev[0].split(':')[1:2] == ['w25nxx'] for dev in config.dataflash_list):
+        device = spi_devices.get('dataflash')
+        if device is None:
+            warnings.append('DATAFLASH w25nxx is set without SPIDEV dataflash')
+        else:
+            bus, cs_label = device[1], device[3]
+            cs = config.bylabel.get(cs_label)
+            if bus not in family['spis']:
+                warnings.append('%s dataflash bus is not present in the current MCU base' % bus)
+            elif cs is None:
+                warnings.append('cannot resolve dataflash chip select %s' % cs_label)
+            else:
+                spi_children.append((
+                    'dataflash', 'Storage.AP_W25NFlash', bus, cs,
+                    ['    backingFile: %s' % json.dumps(
+                        str(Path(fram_path).with_name('dataflash-w25n.bin')))]))
+
     device = spi_devices.get('osd')
     if device is not None:
         bus, cs_label = device[1], device[3]

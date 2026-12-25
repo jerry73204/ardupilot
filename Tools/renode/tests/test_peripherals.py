@@ -27,7 +27,7 @@ def renode(tmp_path):
     if not executable.is_file():
         pytest.skip('build Renode or set RENODE')
 
-    def run(script):
+    def run(script, check=True):
         path = tmp_path / 'test.resc'
         path.write_text(script)
         process = subprocess.Popen(
@@ -44,8 +44,9 @@ def renode(tmp_path):
             stdout, _ = process.communicate()
             pytest.fail(clean_monitor_text(stdout))
         output = clean_monitor_text(stdout)
-        assert process.returncode == 0, output
-        assert 'There was an error' not in output, output
+        if check:
+            assert process.returncode == 0, output
+            assert 'There was an error' not in output, output
         return output
 
     return run
@@ -143,3 +144,142 @@ pause
     else:
         assert image.read_bytes() == b'\x78\x56\x34\x12' + bytes(4092)
         assert not temporary.exists()
+
+
+W25N_PAGE = 2048 + 64
+W25N_PAGES_PER_BLOCK = 64
+W25N_SIZE = 1024 * W25N_PAGES_PER_BLOCK * W25N_PAGE
+W25N_MODEL = HERE / 'peripherals/storage/AP_W25NFlash.cs'
+
+
+def _w25n_script(backing, frames):
+    """Drive the chip with CS-framed byte lists and print every MISO byte.
+
+    Each frame ends with a chip-select release (FinishTransmission). The
+    MISO bytes of frame N are printed between W25N-BEGIN-N and W25N-END-N.
+    """
+    platform = backing.with_suffix('.repl')
+    platform.write_text('spi1: SPI.STM32SPI @ sysbus 0x40013000\n'
+                        '    series: STM32Series.F4\n'
+                        'flash: Storage.AP_W25NFlash @ spi1\n'
+                        '    backingFile: "%s"\n' % backing)
+    lines = ['include @%s' % W25N_MODEL, 'mach create',
+             'machine LoadPlatformDescription @%s' % platform]
+    for index, frame in enumerate(frames):
+        lines.append('echo "W25N-BEGIN-%d"' % index)
+        lines += ['spi1.flash Transmit 0x%02X' % value for value in frame]
+        lines += ['spi1.flash FinishTransmission', 'echo "W25N-END-%d"' % index]
+    return '\n'.join(lines) + '\n'
+
+
+def _w25n_run(renode, backing, frames):
+    output = renode(_w25n_script(backing, frames))
+    responses = []
+    for index in range(len(frames)):
+        body = output.split('W25N-BEGIN-%d' % index, 1)[1]
+        body = body.split('W25N-END-%d' % index, 1)[0]
+        responses.append(bytes(
+            int(value, 16) for value in re.findall(r'^0x([0-9A-Fa-f]{2})\s*$', body, re.M)))
+    return responses
+
+
+def _w25n_page(block, page):
+    return block * W25N_PAGES_PER_BLOCK + page
+
+
+def _w25n_read(page, length=W25N_PAGE):
+    # page data read into the buffer, then buffer read from column 0
+    return [[0x13, 0x00, page >> 8, page & 0xFF],
+            [0x03, 0x00, 0x00, 0x00] + [0x00] * length]
+
+
+def _w25n_program(page, data, spare):
+    return [[0x06],
+            [0x02, 0x00, 0x00] + list(data),
+            [0x84, 0x08, 0x00] + list(spare),
+            [0x10, 0x00, page >> 8, page & 0xFF]]
+
+
+def _w25n_erase(page):
+    return [[0x06], [0xD8, 0x00, page >> 8, page & 0xFF]]
+
+
+W25N_DATA = bytes((index * 7 + 3) & 0xFF for index in range(2048))
+W25N_SPARE = bytes((0xA5 ^ index) for index in range(64))
+
+
+def test_w25n_jedec_id(tmp_path, renode):
+    backing = tmp_path / 'dataflash-w25n.bin'
+    response, = _w25n_run(renode, backing, [[0x9F, 0, 0, 0, 0]])
+    # one dummy byte follows the opcode, then the manufacturer/device ID
+    assert response[2:5] == bytes([0xEF, 0xAA, 0x21]), response
+    assert backing.stat().st_size == W25N_SIZE
+
+
+def test_w25n_erase_reads_ff(tmp_path, renode):
+    backing = tmp_path / 'dataflash-w25n.bin'
+    page = _w25n_page(3, 5)
+    image = bytearray(b'\xff' * W25N_SIZE)
+    image[page * W25N_PAGE:(page + 1) * W25N_PAGE] = bytes(W25N_PAGE)
+    backing.write_bytes(image)
+    frames = _w25n_read(page) + _w25n_erase(_w25n_page(3, 0)) + _w25n_read(page)
+    responses = _w25n_run(renode, backing, frames)
+    assert responses[1][4:] == bytes(W25N_PAGE)
+    assert responses[-1][4:] == b'\xff' * W25N_PAGE
+    with backing.open('rb') as image_file:
+        image_file.seek(_w25n_page(3, 0) * W25N_PAGE)
+        assert image_file.read(W25N_PAGES_PER_BLOCK * W25N_PAGE) == (
+            b'\xff' * W25N_PAGES_PER_BLOCK * W25N_PAGE)
+
+
+def test_w25n_program_read_roundtrip(tmp_path, renode):
+    backing = tmp_path / 'dataflash-w25n.bin'
+    page = _w25n_page(3, 5)
+    status = [0x05, 0xC0, 0x00]
+    frames = (_w25n_program(page, W25N_DATA, W25N_SPARE) + [status] +
+              _w25n_read(page) + _w25n_read(page + 1, 8))
+    responses = _w25n_run(renode, backing, frames)
+    # BUSY, WEL, E-FAIL and P-FAIL are all clear once the program completes
+    assert responses[4][2] & 0x0F == 0
+    assert responses[6][4:] == W25N_DATA + W25N_SPARE
+    assert responses[8][4:] == b'\xff' * 8
+
+
+def test_w25n_persists_across_reopen(tmp_path, renode):
+    backing = tmp_path / 'dataflash-w25n.bin'
+    page = _w25n_page(3, 5)
+    _w25n_run(renode, backing, _w25n_program(page, W25N_DATA, W25N_SPARE))
+    with backing.open('rb') as image_file:
+        image_file.seek(page * W25N_PAGE)
+        assert image_file.read(W25N_PAGE) == W25N_DATA + W25N_SPARE
+    responses = _w25n_run(renode, backing, _w25n_read(page))
+    assert responses[1][4:] == W25N_DATA + W25N_SPARE
+    assert backing.stat().st_size == W25N_SIZE
+
+
+def test_w25n_rejects_wrong_size_backing_file(tmp_path, renode):
+    backing = tmp_path / 'dataflash-w25n.bin'
+    backing.write_bytes(b'\xff' * 4096)
+    output = renode(_w25n_script(backing, []), check=False)
+    assert '138412032' in output, output
+    assert backing.stat().st_size == 4096
+
+
+@pytest.mark.parametrize('board', ['SDMODELH7V1', 'KakuteH7v2'])
+def test_w25n_dataflash_wired_from_hwdef(tmp_path, board):
+    # DATAFLASH littlefs:w25nxx on SPIDEV dataflash (SPI1, SDCARD_CS)
+    generated = gen_board.generate(
+        ROOT, board, tmp_path / 'generated', state_dir=tmp_path / 'state')
+    repl = generated['repl'].read_text()
+    assert re.search(r'^dataflash: Storage\.AP_W25NFlash @ spi1Mux \d+\n'
+                     r'    backingFile: "%s"$' % re.escape(
+                         str((tmp_path / 'state/dataflash-w25n.bin').resolve())),
+                     repl, re.M), repl
+    assert ('include $repo/Tools/renode/peripherals/storage/AP_W25NFlash.cs'
+            in (HERE / 'scripts/ardupilot_h743.resc').read_text())
+
+
+def test_w25n_dataflash_absent_without_hwdef_entry(tmp_path):
+    generated = gen_board.generate(
+        ROOT, 'MatekH743', tmp_path / 'generated', state_dir=tmp_path / 'state')
+    assert 'AP_W25NFlash' not in generated['repl'].read_text()

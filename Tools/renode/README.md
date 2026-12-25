@@ -671,6 +671,12 @@ exact alternative directory. Depending on the hwdef, this contains:
 - `fram.img`: the SPI RAMTRON/FRAM contents on boards with
   `HAL_WITH_RAMTRON` and a `SPIDEV ramtron` entry. Writes are committed on the
   real chip-select deassertion forwarded by the generated SPI multiplexer.
+- `dataflash-w25n.bin`: the Winbond W25N01GV SPI NAND on boards with
+  `DATAFLASH littlefs:w25nxx` (or `block:w25nxx`) and a `SPIDEV dataflash`
+  entry. It holds all 1024 x 64 pages with their 64-byte spare areas, exactly
+  138412032 bytes; a missing file is created erased, and a file of any other
+  size is refused. Program and erase write through to the file. Read logs
+  over MAVLink FTP from `/APM/LOGS` while the firmware runs.
 - `max7456-font.img`: the font NVM of the emulated MAX7456 OSD on boards with
   a `SPIDEV osd` entry, so the firmware uploads its font only on the first
   launch. The monitor command `sysbus.<spi>.<spi>Mux.osd Screen` prints the
