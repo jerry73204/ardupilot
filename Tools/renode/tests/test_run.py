@@ -362,3 +362,11 @@ def test_startup_script_runs_all_commands(tmp_path):
     result = run_startup_script(tmp_path, ['$x=@/home/j\u00f6rg', 'echo "reached"'])
     assert result.returncode == 0
     assert 'reached' in result.stdout
+
+
+def test_usb_is_rejected_on_renode_1_17(monkeypatch, capsys):
+    monkeypatch.setattr(sys, 'argv', ['run.py', 'SDMODELH7V1', '--usb'])
+    with pytest.raises(SystemExit):
+        renode_run.main()
+    assert 'USB emulation is unsupported on Renode 1.17' in (
+        capsys.readouterr().err)

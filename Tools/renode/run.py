@@ -931,6 +931,9 @@ def main():
             parser.error('--device must contain a JSON object')
         attachments.append(attachment)
 
+    if args.usb:
+        parser.error('USB emulation is unsupported on Renode 1.17 (the '
+                     'AP_STM32_OTG model needs porting)')
     if args.hold_bootloader and not args.bootloader:
         parser.error('--hold-bootloader requires --bootloader')
     if args.dfu and not args.usb:

@@ -105,6 +105,7 @@ bdma: DMA.AP_STM32G4_DMA @ sysbus 0x58025400
     [0-7] -> exti@[66-73]
 
 dmamux2: Miscellaneous.STM32_DMAMUX @ sysbus 0x58025800
+    numberOfInputRequestChannels: 128
     numberOfOutputRequestChannels: 8
     numberOfRequestGeneratorChannels: 8
     [0-7] -> bdma@[1-8]
@@ -201,7 +202,8 @@ syscfg: Miscellaneous.STM32_SYSCFG @ sysbus 0x58000400
 adcM1S2: Analog.AP_STM32_ADC_v3 @ sysbus 0x40022000
     IRQ -> nvic@18
 
-rng: Miscellaneous.STM32F4_RNG @ sysbus 0x48021800
+rng: Miscellaneous.STM32_RNG @ sysbus 0x48021800
+    series: STM32Series.H7
     -> nvic@80
 
 dma2: DMA.STM32DMA @ sysbus 0x40020400
@@ -211,6 +213,7 @@ dma1: DMA.STM32DMA @ sysbus 0x40020000
     [0-7] -> nvic@[11-17, 47]
 
 dmamux1: Miscellaneous.STM32_DMAMUX @ sysbus 0x40020800
+    numberOfInputRequestChannels: 128
     numberOfOutputRequestChannels: 16
     numberOfRequestGeneratorChannels: 8
     [0-7] -> dma1@[0-7]
@@ -468,8 +471,7 @@ sdmmc: SD.AP_STM32H7_SDMMC @ sysbus 0x52007000
 sdmmc2: SD.AP_STM32H7_SDMMC @ sysbus 0x48022400
     IRQ -> nvic@124
 
-usbOtg: USB.AP_STM32_OTG @ sysbus 0x40080000
-    IRQ -> nvic@101
+usbOtg: Miscellaneous.AP_STM32_OTG_Stub @ sysbus 0x40080000
 
 sysbus:
     init:

@@ -12,9 +12,14 @@
 // exactly the state RETTOBASE needs: returning-to-base means no active
 // exception besides the current one. The register framework allows
 // after-read hooks on any register, so rather than forking the NVIC
-// this helper installs a hook on ICSR that ORs in bit 11 when at most
-// one exception is active. The only reflection needed is reading the
-// private activeIRQs field once at construction.
+// this helper installs a hook on ICSR that sets bit 11 when at most
+// one exception is active and clears it otherwise. The only reflection
+// needed is reading the private activeIRQs field once at construction.
+//
+// Renode 1.17 implements RETTOBASE natively, but it also reads 1 while
+// exceptions are nested. ChibiOS then arranges a second preemption from
+// the nested ISR and switches to the empty ready-list header (HardFault,
+// INVSTATE), so the hook must be authoritative and clear the bit too.
 //
 // Instantiate it in the platform with a reference to the nvic; the bus
 // registration is a formality (reads as zero).
@@ -44,7 +49,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var active = (Stack<int>)field.GetValue(nvic);
             nvic.RegisterCollection.AddAfterReadHook(InterruptControlState, (offset, value) =>
             {
-                return active.Count <= 1 ? (uint?)(value | Rettobase) : value;
+                return active.Count <= 1 ? (uint?)(value | Rettobase) : (uint?)(value & ~Rettobase);
             });
         }
 
