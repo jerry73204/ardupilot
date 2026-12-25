@@ -1578,6 +1578,69 @@ def _bdshot_devices(root, app, defines, base_repl, iomcu_uart, alloc,
     return lines
 
 
+# SERVOn_FUNCTION NeoPixel1..NeoPixel4 (AP_Notify serial LED strings)
+NEOPIXEL_FUNCTIONS = range(120, 124)
+
+
+def _serial_led_devices(root, app, defines, defaults, base_repl, iomcu_uart,
+                        alloc, warnings, skip_timers=()):
+    '''Model the WS2812 strings the board defaults put on timer outputs.
+
+    The timer group runs an 800 kHz bit clock that Renode would otherwise
+    emulate tick by tick; AP_WS2812 decodes the DMA burst and holds it.
+    '''
+    text = _platform_text(root, base_repl)
+    controllers = set(re.findall(r'^dma([12]): DMA\.STM32DMA\b', text, re.MULTILINE))
+    timer_addresses = {
+        int(timer): address for timer, address in re.findall(
+            r'^timer(\d+): Timers\.STM32_Timer @ sysbus (0x[0-9A-Fa-f]+)',
+            text, re.MULTILINE)
+    }
+    pins = list(app.bylabel.values())
+    for alternate in app.altmap.values():
+        pins.extend(alternate.values())
+    output_offset = 8 if iomcu_uart is not None else 0
+    leds = {}
+    for pin in pins:
+        pwm = pin.extra_value('PWM', type=int)
+        match = re.fullmatch(r'TIM(\d+)_CH([1-4])', pin.label or '')
+        if pwm is None or match is None:
+            continue
+        output = output_offset + pwm
+        try:
+            function = int(float(defaults.get('SERVO%u_FUNCTION' % output, '0')))
+        except ValueError:
+            continue
+        if function in NEOPIXEL_FUNCTIONS:
+            leds.setdefault(int(match.group(1)), (int(match.group(2)), output))
+
+    lines = []
+    for timer, (channel, output) in sorted(leds.items()):
+        if timer in skip_timers:
+            # the DShot bridge owns this update DMA stream's hook; the
+            # string then runs on the stock (slow) timer model
+            continue
+        stream = _dma_stream(defines.get('STM32_TIM_TIM%u_UP_DMA_STREAM' % timer, ''))
+        if stream is None or str(stream[0]) not in controllers:
+            warnings.append('TIM%u LED string has no modeled update DMA stream' % timer)
+            continue
+        if timer not in timer_addresses:
+            warnings.append('TIM%u is not in the current MCU base' % timer)
+            continue
+        name = 'ws2812' if len(leds) == 1 else 'ws2812Tim%u' % timer
+        lines += [
+            '%s: Miscellaneous.AP_WS2812 @ sysbus 0x%08X' % (name, alloc(0x100)),
+            '    timer: timer%d' % timer,
+            '    timerAddress: %s' % timer_addresses[timer],
+            '    dma: dma%d' % stream[0],
+            '    stream: %d' % stream[1],
+            '    channel: %d' % channel,
+            '    output: %d' % output,
+            '',
+        ]
+    return lines
+
+
 def _iomcu_peripherals(root, outdir, firmware, warnings):
     '''Real IOMCU outputs 1-8 for the physics, SBUS RC input and heater.'''
     # every IOMCU variant shares the iomcu/hwdef.inc output pins
@@ -2312,9 +2375,16 @@ def _platform(root, board, app, bootloader, outdir, fram_path, is_periph, warnin
 
     lines += _timer_actuator_devices(
         app, family, iomcu_uart, alloc, warnings)
+    bdshot_lines = []
     if esc_signal_port is not None or esc_sim:
-        lines += _bdshot_devices(root, app, defines, base, iomcu_uart, alloc,
-                                 warnings, esc_signal_port, esc_sim)
+        bdshot_lines = _bdshot_devices(root, app, defines, base, iomcu_uart, alloc,
+                                       warnings, esc_signal_port, esc_sim)
+        lines += bdshot_lines
+    # both hook the timer's update DMA stream configuration register
+    bdshot_timers = {int(timer) for timer in re.findall(
+        r'^timer(\d+)BDShot:', '\n'.join(bdshot_lines), re.MULTILINE)}
+    lines += _serial_led_devices(root, app, defines, defaults, base, iomcu_uart,
+                                 alloc, warnings, bdshot_timers)
 
     resolved_attachments = _resolve_attachments(app, family, attachments)
 
