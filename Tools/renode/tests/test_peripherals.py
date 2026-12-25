@@ -283,3 +283,88 @@ def test_w25n_dataflash_absent_without_hwdef_entry(tmp_path):
     generated = gen_board.generate(
         ROOT, 'MatekH743', tmp_path / 'generated', state_dir=tmp_path / 'state')
     assert 'AP_W25NFlash' not in generated['repl'].read_text()
+
+
+# UART4 RX on SDMODELH7V1/KakuteH7v2 (the GPS port): hwdef gives
+# STM32_UART_UART4_RX_DMA_STREAM = DMA2 stream 1 and the request is
+# STM32_DMAMUX1_UART4_RX = 63, so DMAMUX1 channel 8 + 1 = 9 routes it.
+UART4_RX_REQUEST = 63
+DMA2_STREAM1 = 0x40020400 + 0x10 + 0x18 * 1
+DMAMUX1_CHANNEL9 = 0x40020800 + 4 * 9
+UART4 = 0x40004C00
+# UARTDriver::dma_rx_enable: DMEIE | TEIE | TCIE | MINC | DIR_P2M (| EN)
+RX_STREAM_MODE = (1 << 1) | (1 << 2) | (1 << 4) | (1 << 10)
+# transfer complete, then an IDLE harvest part-way through a 64-byte
+# bounce buffer, then the re-armed stream on the other buffer
+UART4_RX_PHASES = (
+    (0x38001000, 4, (0xB5, 0x62, 0x01, 0x07)),
+    (0x38001100, 64, (0xB5, 0x62, 0x01)),
+    (0x38001200, 64, (0xB5, 0x62, 0x0A, 0x04, 0x00)),
+)
+
+
+def _uart4_rx_dma_script(board_repl):
+    includes = (HERE / 'scripts/ardupilot_h743.resc').read_text().split('mach create')[0]
+    lines = [
+        '$repo=@%s' % ROOT,
+        'include $repo/Tools/renode/peripherals/common/AP_SigrokInterface.cs',
+        'include $repo/Tools/renode/peripherals/common/AP_GPIOStimulus.cs',
+        includes,
+        'mach create',
+        'machine LoadPlatformDescription @%s' % board_repl,
+        # UARTDriver::begin: dmaSetRequestSource, PAR = &RDR
+        'sysbus WriteDoubleWord 0x%08X %d' % (DMAMUX1_CHANNEL9, UART4_RX_REQUEST),
+        'sysbus WriteDoubleWord 0x%08X 0x%08X' % (DMA2_STREAM1 + 0x08, UART4 + 0x24),
+        # BRR for 230400 baud at 100 MHz, CR3.DMAR, CR1 UE|RE|TE
+        'sysbus WriteDoubleWord 0x%08X 434' % (UART4 + 0x0C),
+        'sysbus WriteDoubleWord 0x%08X 0x40' % (UART4 + 0x08),
+        'sysbus WriteDoubleWord 0x%08X 0x0D' % (UART4 + 0x00),
+    ]
+    for index, (buffer, count, data) in enumerate(UART4_RX_PHASES):
+        lines += [
+            # dmaStreamDisable, clear stream 1 flags (LIFCR), SetMemory0,
+            # SetTransactionSize, SetMode, Enable
+            'sysbus WriteDoubleWord 0x%08X 0x%08X' % (DMA2_STREAM1, RX_STREAM_MODE),
+            'sysbus WriteDoubleWord 0x40020408 0x%08X' % (0x3D << 6),
+            'sysbus WriteDoubleWord 0x%08X 0x%08X' % (DMA2_STREAM1 + 0x0C, buffer),
+            'sysbus WriteDoubleWord 0x%08X %d' % (DMA2_STREAM1 + 0x04, count),
+            'sysbus WriteDoubleWord 0x%08X 0x%08X' % (DMA2_STREAM1, RX_STREAM_MODE | 1),
+        ]
+        lines += ['sysbus.uart4 WriteChar 0x%02X' % value for value in data]
+        lines += ['echo "UART4-LISR%d"' % index, 'sysbus ReadDoubleWord 0x40020400',
+                  'echo "UART4-NDTR%d"' % index,
+                  'sysbus ReadDoubleWord 0x%08X' % (DMA2_STREAM1 + 0x04)]
+    for index, (buffer, _, _) in enumerate(UART4_RX_PHASES):
+        lines += ['echo "UART4-BUF%d"' % index, 'sysbus ReadBytes 0x%08X 8' % buffer]
+    return '\n'.join(lines) + '\n'
+
+
+def _monitor_value(output, marker):
+    body = output.split(marker + '\n', 1)[1]
+    return re.search(r'^\s*(0x[0-9A-Fa-f]+|\[[^\]]*\])\s*$', body, re.M).group(1)
+
+
+def test_uart4_rx_dma_delivers_bytes(tmp_path, renode):
+    """The generated SDMODELH7V1 platform moves UART4 RX bytes by DMA.
+
+    Registers are programmed as UARTDriver::dma_rx_enable and the IDLE
+    harvest do. The GPS on SERIAL4 depends on UART4 RX request 63 reaching
+    DMA2 stream 1 through DMAMUX1, on transfer complete being raised, and
+    on a stream re-armed after a partial harvest filling its new buffer
+    from the start.
+    """
+    generated = gen_board.generate(
+        ROOT, 'SDMODELH7V1', tmp_path / 'generated', state_dir=tmp_path / 'state')
+    assert re.search(r'^uart4:\n    IRQ -> exti@30\n    ReceiveDmaRequest -> dmamux1@%d$'
+                     % UART4_RX_REQUEST, generated['repl'].read_text(), re.M)
+    output = renode(_uart4_rx_dma_script(generated['repl']))
+
+    for index, (_, count, data) in enumerate(UART4_RX_PHASES):
+        lisr = int(_monitor_value(output, 'UART4-LISR%d' % index), 16)
+        # LISR bit 11: TCIF1, DMA2 stream 1 transfer complete
+        assert bool(lisr & (1 << 11)) == (count == len(data)), output
+        ndtr = int(_monitor_value(output, 'UART4-NDTR%d' % index), 16)
+        assert ndtr == count - len(data), output
+        values = _monitor_value(output, 'UART4-BUF%d' % index)
+        got = [int(value, 16) for value in re.findall(r'0x[0-9A-Fa-f]+', values)]
+        assert got[:len(data)] == list(data), output
