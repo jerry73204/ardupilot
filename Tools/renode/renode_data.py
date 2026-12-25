@@ -186,8 +186,24 @@ def ensure_data_file(filename, cache=None, opener=None, base_url=None):
     return destination
 
 
-def ensure_mcu_data(mcu_type, cache=None, opener=None, base_url=None):
+def cached_data_file(filename, cache=None):
+    '''Return the valid cached copy of filename, or None; never downloads.'''
+    destination = cache_path(cache) / filename
+    if valid_cached_file(destination, DATA_FILES[filename]):
+        return destination
+    return None
+
+
+def ensure_mcu_data(mcu_type, cache=None, opener=None, base_url=None,
+                    offline=False):
+    '''Return the data files for mcu_type by role. Offline, only valid
+    cached files are returned and missing ones are left out.'''
+    files = MCU_DATA_FILES.get(mcu_type, {})
+    if offline:
+        found = {role: cached_data_file(filename, cache)
+                 for role, filename in files.items()}
+        return {role: path for role, path in found.items() if path}
     return {
         role: ensure_data_file(filename, cache, opener, base_url)
-        for role, filename in MCU_DATA_FILES.get(mcu_type, {}).items()
+        for role, filename in files.items()
     }

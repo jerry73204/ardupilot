@@ -623,9 +623,11 @@ SHA-256 hashes recorded in `renode_data.py`, installed atomically, and reused fr
 `~/.cache/ardupilot/renode/data/SVD/`. The launcher's `--renode-cache DIR`
 places them in `DIR/data/SVD`; direct `run.py` users can select another data
 root with `--data-cache DIR` or `RENODE_DATA_CACHE`. Set
-`RENODE_DATA_BASE_URL` to use another download mirror. The typed layout allows
-future server jobs to populate separate categories such as `data/bootloaders/`
-without mixing them with SVDs.
+`RENODE_DATA_BASE_URL` to use another download mirror. Pass `--offline` (or set
+`AP_RENODE_OFFLINE=1`) to never download: a valid cached SVD is still used,
+otherwise the run continues without one and prints a one-line notice. The
+typed layout allows future server jobs to populate separate categories such as
+`data/bootloaders/` without mixing them with SVDs.
 
 When USB is selected, the launcher starts `usbip_attach.py` as the current
 user. Perform its one-time udev setup before the first launch:

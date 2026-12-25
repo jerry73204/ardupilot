@@ -370,3 +370,32 @@ def test_usb_is_rejected_on_renode_1_17(monkeypatch, capsys):
         renode_run.main()
     assert 'USB emulation is unsupported on Renode 1.17' in (
         capsys.readouterr().err)
+
+
+def test_resolve_mcu_svd_offline_without_cache_writes_empty_svd(
+        tmp_path, capsys):
+    svd = renode_run.resolve_mcu_svd({}, True, 'STM32H743xx', tmp_path)
+    assert svd == tmp_path / 'no-svd.svd'
+    assert svd.read_text() == renode_run.NO_SVD
+    assert '<peripherals/>' in svd.read_text()
+    err = capsys.readouterr().err
+    assert err.count('\n') == 1
+    assert 'offline and no cached STM32H743xx SVD' in err
+
+
+def test_resolve_mcu_svd_prefers_cached_svd(tmp_path, capsys):
+    cached = tmp_path / 'STM32H743.svd.gz'
+    for offline in (True, False):
+        assert renode_run.resolve_mcu_svd(
+            {'svd': cached}, offline, 'STM32H743xx', tmp_path) == cached
+    assert not (tmp_path / 'no-svd.svd').exists()
+    assert capsys.readouterr().err == ''
+
+
+def test_resolve_mcu_svd_online_is_unchanged(tmp_path, capsys):
+    assert renode_run.resolve_mcu_svd(
+        {}, False, 'STM32H743xx', tmp_path) is None
+    assert renode_run.resolve_mcu_svd(
+        {}, True, 'UNKNOWN_MCU', tmp_path) is None
+    assert not (tmp_path / 'no-svd.svd').exists()
+    assert capsys.readouterr().err == ''
