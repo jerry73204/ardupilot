@@ -7,8 +7,10 @@ AP_NanoRos: link a nano-ros start/stop image into the vehicle binary.
 
 `./waf configure --enable-nanoros=<path>` names the image's staticlib (the
 archive nano-ros builds for an image with `entry_shape = "start-stop"`). It is
-linked after the vehicle's objects, with the host libraries a Rust/zenoh-pico
-archive needs. Without the option nothing here runs and the build is stock.
+linked after the vehicle's objects: on SITL and Linux boards with the host
+libraries a Rust/zenoh-pico archive needs, on ChibiOS boards inside the
+firmware's own link group. Without the option nothing here runs and the build
+is stock.
 '''
 
 import os
@@ -18,14 +20,14 @@ def configure(cfg):
     if not lib:
         return
     cfg.start_msg('nano-ros image')
-    # The image is a host (Linux) staticlib: it runs on SITL and Linux boards
-    # only. Refuse anything else rather than fail later at link time.
+    # An image is built for a host (SITL and Linux boards) or for ChibiOS.
+    # Refuse anything else rather than fail later at link time.
     board_class = cfg.env.BOARD_CLASS
-    if board_class not in ('SITL', 'LINUX'):
+    if board_class not in ('SITL', 'LINUX', 'ChibiOS'):
         cfg.end_msg('unsupported board', color='RED')
         cfg.fatal('--enable-nanoros: board %s (class %s) is not supported; '
-                  'AP_NanoRos links a host staticlib and works only on SITL or '
-                  'Linux boards' % (cfg.env.BOARD, board_class or 'unknown'))
+                  'AP_NanoRos works only on SITL, Linux and ChibiOS boards'
+                  % (cfg.env.BOARD, board_class or 'unknown'))
     lib = os.path.abspath(os.path.expanduser(lib))
     if not os.path.isfile(lib):
         cfg.end_msg('missing', color='RED')
@@ -35,4 +37,9 @@ def configure(cfg):
     cfg.define('AP_NANOROS_ENABLED', 1)
     # LDFLAGS come last on waf's link line, after the objects that reference
     # nros_app_* / nros_bridge_*, so the archive members they need are pulled.
-    cfg.env.LDFLAGS += [lib, '-lpthread', '-ldl', '-lm', '-lrt']
+    if board_class == 'ChibiOS':
+        # Inside the link group, so that the archive and libch/libc can
+        # resolve each other's symbols.
+        cfg.env.LDFLAGS.insert(cfg.env.LDFLAGS.index('-Wl,--end-group'), lib)
+    else:
+        cfg.env.LDFLAGS += [lib, '-lpthread', '-ldl', '-lm', '-lrt']
