@@ -128,6 +128,11 @@ void AP_NanoRos::init()
     if (started) {
         return;
     }
+#if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS
+    // ArduPilot's malloc spans all its RAM regions; the image's default heap
+    // does not
+    nros_chibios_set_allocator(malloc, free);
+#endif
     const int rc = nros_app_start();
     if (rc != 0) {
         char msg[64];
