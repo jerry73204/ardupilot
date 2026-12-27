@@ -9,11 +9,15 @@
     (onboard-autonomy crates/vehicle-bridge/include/nros_vehicle_bridge.h).
     None of them blocks or allocates. Positions are local ENU metres (z up)
     relative to the EKF origin.
+  - nros_chibios_set_allocator (ChibiOS boards only): the heap the image
+    allocates from; call it before nros_app_start().
 
   Declared here so the library builds without the image's source tree; the
   constant values and the layout are pinned by the static_asserts below,
   which mirror the bridge header's. Keep them in step.
  */
+
+#include <AP_HAL/AP_HAL_Boards.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -22,6 +26,10 @@ extern "C" {
 
 int nros_app_start(void);
 void nros_app_stop(void);
+
+#if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS
+void nros_chibios_set_allocator(void *(*alloc)(size_t), void (*free_fn)(void *));
+#endif
 
 // VehicleStatus MODE_*
 #define NROS_MODE_UNKNOWN 0u
