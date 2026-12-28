@@ -69,6 +69,7 @@ struct NrosVehicleState {
     uint8_t estimate_ok;
     uint8_t home_set;
     uint8_t failsafe;
+    uint8_t landed; /* the autopilot's land detector; also 1 when disarmed */
     float pos_enu_m[3];
     float vel_enu_mps[3];
     float q_wxyz[4];
@@ -90,6 +91,7 @@ static_assert(offsetof(NrosVehicleState, mode) == 9, "mode");
 static_assert(offsetof(NrosVehicleState, estimate_ok) == 10, "estimate_ok");
 static_assert(offsetof(NrosVehicleState, home_set) == 11, "home_set");
 static_assert(offsetof(NrosVehicleState, failsafe) == 12, "failsafe");
+static_assert(offsetof(NrosVehicleState, landed) == 13, "landed");
 static_assert(offsetof(NrosVehicleState, pos_enu_m) == 16, "pos_enu_m");
 static_assert(offsetof(NrosVehicleState, vel_enu_mps) == 28, "vel_enu_mps");
 static_assert(offsetof(NrosVehicleState, q_wxyz) == 40, "q_wxyz");

@@ -40,7 +40,7 @@
   - AP::ahrs() reads (get_relative_position_NED_origin_float, get_velocity_NED,
     get_quaternion, healthy, home_is_set, get_origin): "singleton AP_AHRS
     semaphore" -> the binding holds AP::ahrs().get_semaphore().
-  - AP::vehicle()->get_mode / set_mode(.., ModeReason::SCRIPTING) /
+  - AP::vehicle()->get_mode / get_likely_flying / set_mode(.., ModeReason::SCRIPTING) /
     start_takeoff / set_target_location: "singleton AP_Vehicle
     scheduler-semaphore" -> the binding holds AP::scheduler().get_semaphore().
   - AP::arming().is_armed / arm / disarm (Method::SCRIPTING): "singleton
@@ -233,6 +233,8 @@ void AP_NanoRos::push_state()
                   AP_Notify::flags.failsafe_battery ||
                   AP_Notify::flags.failsafe_gcs ||
                   AP_Notify::flags.failsafe_ekf) ? 1 : 0;
+    // Copter sets this to the inverse of ap.land_complete, its land detector
+    s.landed = AP::vehicle()->get_likely_flying() ? 0 : 1;
 #if AP_BATTERY_ENABLED
     s.batt_v = AP::battery().voltage();
 #endif
