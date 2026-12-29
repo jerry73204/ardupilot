@@ -498,6 +498,13 @@ def post_link(self):
     '''
     link_output = self.link_task.outputs[0]
 
+    if self.env.NANOROS_LIB:
+        # LDFLAGS holds only the image archive's path, so waf would not see
+        # its content change
+        nanoros_lib = self.bld.root.find_node(self.env.NANOROS_LIB)
+        if nanoros_lib is not None:
+            self.link_task.dep_nodes.append(nanoros_lib)
+
     map_path = None
     if self.env.BOARD_CLASS == 'ChibiOS':
         map_path = link_output.abspath() + '.map'
