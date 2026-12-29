@@ -283,7 +283,7 @@ submodules at specific revisions.
 
     g.add_option('--enable-nanoros', action='store', type='string',
                  default=None, metavar='STATICLIB',
-                 help="Link this nano-ros start/stop image staticlib and enable AP_NanoRos (Copter)")
+                 help="Link this nano-ros start/stop image staticlib and enable AP_NanoRos (Copter only: other vehicles do not compile)")
 
     g.add_option('--scripting-docs', action='store_true',
                  default=False,

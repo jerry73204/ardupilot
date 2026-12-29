@@ -11,6 +11,9 @@ linked after the vehicle's objects: on SITL and Linux boards with the host
 libraries a Rust/zenoh-pico archive needs, on ChibiOS boards inside the
 firmware's own link group. Without the option nothing here runs and the build
 is stock.
+
+Copter only. The vehicle is not known at configure time, so another vehicle is
+refused when it is built, by an #error in AP_NanoRos.cpp.
 '''
 
 import os
