@@ -11,6 +11,9 @@
     relative to the EKF origin.
   - nros_chibios_set_allocator (ChibiOS boards only): the heap the image
     allocates from; call it before nros_app_start().
+  - nros_chibios_host_console_write (ChibiOS boards only): the other way
+    round, we define it and the image calls it, from its threads, with the
+    text it prints: any piece of a line, without a final zero.
 
   Declared here so the library builds without the image's source tree; the
   constant values and the layout are pinned by the static_asserts below,
@@ -29,6 +32,7 @@ void nros_app_stop(void);
 
 #if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS
 void nros_chibios_set_allocator(void *(*alloc)(size_t), void (*free_fn)(void *));
+void nros_chibios_host_console_write(const uint8_t *buf, size_t len);
 #endif
 
 // VehicleStatus MODE_*

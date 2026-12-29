@@ -15,9 +15,18 @@
 /*
   AP_NanoRos: run a nano-ros image inside the autopilot.
 
-  Threading. nros_app_start() runs once, from init() on the main thread;
-  nano-ros then runs the image on threads it spawns and is never spun from
-  here. The exchange runs on two threads of its own at IO priority
+  Threading. nros_app_start() runs once; nano-ros then runs the image on
+  threads it spawns and is never spun from here. On SITL and Linux boards
+  init() calls it on the main thread. On ChibiOS boards the image's thread
+  inherits the priority of the thread that calls it, and init() runs in
+  setup(), at priority 10, below nearly every other thread. There init()
+  creates a thread one below the IO thread (57) and returns without waiting,
+  and that thread makes the call. So until the start has succeeded, and for
+  good if it fails, no code here touches the image: the exchange threads are
+  created only after it, by the thread that saw it succeed, and shutdown()
+  checks the atomic flag that thread sets.
+
+  The exchange runs on two threads of its own at IO priority
   (hal.scheduler->thread_create, PRIORITY_IO), the way AP_Scripting runs Lua
   and AP_DDS runs its client: one pushes state at 20 Hz, the other applies
   commands. They are separate because a command can wait: arm() reaches
@@ -80,6 +89,7 @@
 #include <stdlib.h>
 
 #include "AP_NanoRos_abi.h"
+#include "AP_NanoRos_Console.h"
 
 extern const AP_HAL::HAL& hal;
 
@@ -92,6 +102,8 @@ static constexpr uint8_t MAX_CMDS_PER_UPDATE = 4;
 static constexpr uint8_t COPTER_GUIDED = 4;
 static constexpr uint8_t COPTER_RTL = 6;
 static constexpr uint8_t COPTER_LAND = 9;
+
+std::atomic<bool> AP_NanoRos::started;
 
 static uint8_t mode_to_nros(uint8_t ap_mode)
 {
@@ -116,7 +128,12 @@ static bool mode_from_nros(uint8_t nros_mode, uint8_t &ap_mode)
 
 static void log_line(const char *msg)
 {
+#if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS
+    // in order with the image's own text, and kept for the log
+    AP_NanoRos_Console::line(msg);
+#else
     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "%s", msg);
+#endif
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL || CONFIG_HAL_BOARD == HAL_BOARD_LINUX
     // also on the process's stderr (SITL's log), where the image prints
     ::fprintf(stderr, "%s\n", msg);
@@ -125,14 +142,44 @@ static void log_line(const char *msg)
 
 void AP_NanoRos::init()
 {
-    if (started) {
+#if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS
+    if (starter_created) {
         return;
     }
+    // PRIORITY_IO - 1 is 57. The thread never ends, so its stack stays
+    // allocated; it holds nros_app_start(), which prints a report and creates
+    // the image's own thread, whose stack is separate.
+    starter_created = hal.scheduler->thread_create(
+        FUNCTOR_BIND_MEMBER(&AP_NanoRos::starter_thread, void),
+        "nanoros_init", 4096, AP_HAL::Scheduler::PRIORITY_IO, -1);
+    if (!starter_created) {
+        GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "AP_NanoRos: no starter thread");
+    }
+#else
+    if (started.load()) {
+        return;
+    }
+    start_image();
+#endif
+}
+
 #if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS
+void AP_NanoRos::starter_thread()
+{
     // ArduPilot's malloc spans all its RAM regions; the image's default heap
     // does not
     nros_chibios_set_allocator(malloc, free);
+    start_image();
+    while (true) {
+        // one sleep of 50 ms; delay() would wake every 1 ms
+        hal.scheduler->delay_microseconds(50000);
+        AP_NanoRos_Console::update();
+    }
+}
 #endif
+
+void AP_NanoRos::start_image()
+{
     const int rc = nros_app_start();
     if (rc != 0) {
         char msg[64];
@@ -140,7 +187,7 @@ void AP_NanoRos::init()
         log_line(msg);
         return;
     }
-    started = true;
+    started.store(true);
 #if CONFIG_HAL_BOARD == HAL_BOARD_SITL || CONFIG_HAL_BOARD == HAL_BOARD_LINUX
     // stop the image (join its threads, close its session) on a clean exit
     atexit(&AP_NanoRos::shutdown);
@@ -157,7 +204,9 @@ void AP_NanoRos::init()
 
 void AP_NanoRos::shutdown()
 {
-    nros_app_stop();
+    if (started.exchange(false)) {
+        nros_app_stop();
+    }
 }
 
 // state out, at 20 Hz, whatever the command thread is doing
