@@ -280,6 +280,11 @@ def ap_common_vehicle_libraries(bld):
     if bld.env.with_can or bld.env.HAL_NUM_CAN_IFACES:
         libraries.extend(COMMON_VEHICLE_DEPENDENT_CAN_LIBRARIES)
 
+    if bld.env.NANOROS_LIB:
+        # Copter only, but listed for every vehicle: configure does not know
+        # the vehicle, so AP_NanoRos.cpp refuses the others when compiled
+        libraries.append('AP_NanoRos')
+
     return libraries
 
 _grouped_programs = {}

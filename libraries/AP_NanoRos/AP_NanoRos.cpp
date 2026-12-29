@@ -83,6 +83,7 @@
 #include <AP_Notify/AP_Notify.h>
 #include <AP_Scheduler/AP_Scheduler.h>
 #include <AP_Vehicle/AP_Vehicle.h>
+#include <AP_Vehicle/AP_Vehicle_Type.h>
 #include <GCS_MAVLink/GCS.h>
 
 #include <stdio.h>
@@ -98,7 +99,14 @@ static constexpr uint16_t UPDATE_PERIOD_MS = 50;
 // commands applied per exchange at most (the bridge's ring holds 8)
 static constexpr uint8_t MAX_CMDS_PER_UPDATE = 4;
 
-// ArduCopter mode numbers (Mode::Number) the contract names
+// Copter only (heli included). The mode numbers below are ArduCopter's
+// Mode::Number and exist nowhere else in this library; another vehicle gives
+// the same numbers to other modes. ArduCopter is also the only vehicle that
+// calls init(). UNKNOWN is the library build that tests and examples share.
+#if !APM_BUILD_COPTER_OR_HELI && !APM_BUILD_TYPE(APM_BUILD_UNKNOWN)
+#error "--enable-nanoros: AP_NanoRos supports only Copter (it uses ArduCopter's mode numbers, and only ArduCopter starts it)"
+#endif
+
 static constexpr uint8_t COPTER_GUIDED = 4;
 static constexpr uint8_t COPTER_RTL = 6;
 static constexpr uint8_t COPTER_LAND = 9;

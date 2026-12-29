@@ -24,8 +24,6 @@ def build(bld):
         'AP_KDECAN',
         'AP_SurfaceDistance'
     ]
-    if bld.env.NANOROS_LIB:
-        ap_libraries += ['AP_NanoRos']
 
     bld.ap_stlib(
         name=vehicle + '_libs',
